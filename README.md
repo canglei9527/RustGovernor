@@ -1,87 +1,79 @@
-# RustGovernor (v1.0.0)
- 
-An ultra-lightweight Windows power governor designed to kill fan noise and keep high-performance laptops cool during daily tasks.
+# RustGovernor Portable v2 / 动态调频便携版
 
-I built this because Windows 11 "Balanced" and "Performance" modes are often too aggressive—spiking voltages and clocks for simple tasks like web browsing, which leads to unnecessary heat and loud fans.
+This is a fork of [ArjitSinghLodhi/RustGovernor](https://github.com/ArjitSinghLodhi/RustGovernor), based on upstream commit `f62f54d916fb0ba2d7d48c81149aa863cc3ee756`. Original MIT license and attribution are preserved. The [original README](UPSTREAM-README.md) describes the upstream implementation; **do not use its old installer for this portable version.**
 
-The online tools just had too many sliders to manage on the UI or required manual control or just required the GUI to be open for managing thermals. Mine just works and can deliver on-demand performance if needed and is safe since it manages everything through its Windows 11 power plan named `RustGovernorPlan`.
+## 改进 / Changes
 
-**RustGovernor** uses a "Cool-First" logic: it keeps the CPU efficient and silent during 0-50% load and only unleashes full power when you actually floor it.
+- Uses two explicitly nominated Windows power plans; does not rewrite settings while running, require administrator privileges, install a service, or change firmware.
+- Polls CPU utilization once per second. Two consecutive samples of total busy ≥78% or peak logical-core busy ≥93% select Performance; eight consecutive samples of total busy ≤42% and peak ≤75% select Economy. Intermediate loads retain the current state. Missing CPU data fails open toward Performance.
+- Detects saturated single-thread workloads instead of relying solely on average utilization.
+- AC-only operation; stops when AC is disconnected or a different power plan is selected externally.
+- Single-instance lock, verified PowerSetActiveScheme calls and normal-stop restoration of the original active plan when still owned.
+- The portable application is opt-in; it does not register startup tasks itself.
 
-It works by taking the average load of the CPU and using it to do its logic, thus preventing any of that immediate cpu changes just because the cpu usage dropped by 1 percent that normally would cause jitter.
+The fixed thresholds were tested on a 4-core/8-thread Intel Core i5-9300H laptop. They are not universal, especially for hybrid P/E-core CPUs or high-core-count systems. On the test machine, the low-load frequency was approximately 0.86–1.33 GHz and sustained single-thread peak approximately 4.01 GHz; frequency readings were estimated via Windows performance counters. No claim is made about universal power savings. Eight policy unit tests passed; manual stop/plan restoration and automatic switching were tested on Windows. No reboot or other hardware validation is implied.
 
-It creates a config.txt in its directory where its binary is located which you can edit to create a more custom granular curve if you'd like and customize it based on your system.
+## Build (Windows)
 
----
+Install the current stable Rust toolchain and a supported Windows linker, then:
 
-# Config
-
-For any changes or custom configurations you can edit the config.txt located in the same directory as the binary rust-governor.exe and edit the configuration or add more parameters like this.
-
-`dc_` or `ac_` <= this is the state in which it'll be applied AC (Wall power) or DC (Battery).
-
-The number between state and type is the cpu usage which it'll be applied around for example `ac_15_epp=80` this will apply epp 80 when cpu usage is below 15 percent and above the value before 15 set in config.txt.
-
-The type is the parameter in Windows 11 that it'll be applied to for example `ac_45_cooling_threshold=1` if cpu usage is above 45 it'll apply value 1 to cooling parameter in the power plan (Note: cooling thresholds are special because it sets cooling mode to 1 (Active) if cpu usage is above threshold specified).
-
-Lastly the value after the '=' sign is the value that's going to be applied for example `ac_70_turbo=1` this will apply when the system is running on AC and  below 70 percent CPU usage above the value of the enxt parameter lower than it then set turbo to 1 (Enabled).
-
----
-
-## The Results (Real-World Test)
-Tested on a **Lenovo LOQ 15IAX9** (i5-12450HX, RTX 3050) while browsing in Firefox.
-
-| Metric | Windows Default (Balanced) | RustGovernor | **Improvement** |
-| :--- | :--- | :--- | :--- |
-| **Peak CPU Temp** | 74°C | **54°C** | **-20°C Cooler** |
-| **Average Temp** | 61°C | **52°C** | **-9°C Cooler** |
-| **Peak Voltage** | 1.216V | **0.837V** | **Lower Power Draw** |
-| **Max Clock Speed** | 4.38 GHz | **2.29 GHz** | **Silent Operation** |
-| **Acoustics** | Fans Ramping Up | **Dead Silent** | **Peace of Mind** |
-
-### Visual Proof (HWInfo Data)
-
-#### 1. Windows Default Behavior (Spiky & Hot)
-![Windows Thermals](screenshots/Thermals_Windows_Browsing.png)
-
-*Notice the 1.21V spikes and the 74°C peak—totally unnecessary for just browsing.*
-
-#### 2. RustGovernor Behavior (Stable & Cool)
-![RustGovernor Thermals](screenshots/Thermals_RustGovernor_Browsing.png)
-
-*Voltage is capped at 0.83V, and the temperature stays in the low 50s. The fans never even turned on.*
-
----
-
-## Elite Performance
-*   **Binary Size:** 923 KB (No bloat)
-*   **RAM Usage:** Less than 1.0 MB
-*   **CPU Usage:** ~0% (Written in pure Rust)
-*   **Admin-Ready:** Installs as a Windows Task (Highest Privileges) to handle power schemes without UAC popups at every boot.
-
-## 🛠️ Installation
-1. Download the `rust-governor.exe`.
-2. Open a terminal as Administrator.
-3. cd to the folder you've downloaded `rust-governor.exe`
-4. Run the file like this `./rust-governor.exe --install`.
-5. It will now start automatically at boot (hidden in the background).
-
-## 📊 Monitoring
-To see exactly what the governor is doing in real-time:
-```bash
-rust-governor --monitor
+```powershell
+cargo test --lib --locked
+cargo build --release --locked
 ```
 
----
-## ⚖️ License & Acknowledgments
-This project is licensed under the **MIT License**.
+The built executable is `target\release\rust-governor.exe`. Keep it in a user-writable folder with a stable path.
 
-**Disclaimer:** This software is provided "as-is." While it uses standard Windows 11 Power Plan APIs to manage CPU behavior, the author is not responsible for any system instability, crashes (BSODs), or hardware issues. **Use at your own risk.**
+## Configure the two power plans
 
-### Third-Party Licenses
-This binary includes code from the following projects:
-- **windows-rs**: (c) Microsoft Corporation (MIT)
-- **sysinfo**: (c) Guillaume Gomez (MIT)
-- **clap**: (c) Kevin K. et al. (MIT/Apache 2.0)
-- **anyhow**: (c) David Tolnay (MIT/Apache 2.0)
+Use Windows' Power Options or `powercfg /list` to identify the existing Performance plan; choose the plan that normally allows full turbo on your hardware. Make a separate duplicate for Economy. Do not use an aggressive maximum-frequency or maximum-processor-state cap for this example.
 
+Example (AC only; review each setting for your hardware):
+
+```powershell
+powercfg /getactivescheme
+powercfg /list
+# Set these to YOUR actual GUIDs, not sample or another computer's UUIDs.
+$high = '<existing performance plan GUID>'
+# Run this, then copy the displayed new GUID into $low.
+powercfg /duplicatescheme $high
+$low = '<new economy plan GUID>'
+powercfg /changename $low "RustGovernor Economy"
+$cpu = '54533251-82be-4824-96c1-47b60b740d00'
+powercfg /setacvalueindex $low $cpu 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 75
+powercfg /setacvalueindex $low $cpu PERFBOOSTMODE 3
+powercfg /setacvalueindex $low $cpu PROCTHROTTLEMIN 5
+powercfg /setacvalueindex $low $cpu PROCTHROTTLEMAX 100
+powercfg /setacvalueindex $low $cpu CPMINCORES 25
+powercfg /setacvalueindex $low $cpu PROCFREQMAX 0
+powercfg /setactive $high
+```
+
+If any setting reports an error, inspect `powercfg /aliases` and `powercfg /qh $low` first; settings vary by hardware/Windows version. Keep the original plan unchanged. Battery/DC settings are not modified by the example.
+
+## Run and stop
+
+Use an absolute stop-file path that does not exist. The default duration of 0 runs indefinitely; use 60 for a bounded trial. Try `--dry-run` before enabling live switching.
+
+```powershell
+$exe = '<absolute path to rust-governor.exe>'
+$stop = '<absolute path to a new stop.flag>'
+& $exe --performance $high --economy $low --seconds 60 --stop-file $stop --dry-run
+# Once the trial exits, run live:
+& $exe --performance $high --economy $low --seconds 0 --stop-file $stop
+```
+
+In another PowerShell window, create the same stop file to request a normal exit:
+
+```powershell
+New-Item -ItemType File -Path $stop
+powercfg /getactivescheme
+```
+
+Delete or use a NEW stop-file name before the next run. When the executable exits normally it restores the initial plan if still owned; a crash or force-kill can leave the Economy scheme and a stale `rust-governor.lock`. Verify that the executable is no longer running and verify the lock's ownership before removing or archiving it. Restore the original plan explicitly via `powercfg /setactive $high` if necessary. Do not overwrite an unrelated plan selected by the user.
+
+Optional startup: configure a current-user, limited-privilege Windows Task Scheduler logon trigger that starts the program via a hidden launcher, with an absolute executable path and unique stop-file name. It should refuse duplicate processes, preserve unrelated manual plan changes and recover a previously owned stale lock only after verifying the old process has exited. Do not configure an elevated service or a visible recurring console window.
+
+## Scope and licensing
+
+No device-specific paths, saved power-plan UUIDs, live logs, credentials, task XML, or user telemetry are included. Upstream modules that wrote plans during installation remain in the source history for reference but are no longer referenced by the portable executable. The code retains the upstream MIT license; this fork is not claiming ownership of the upstream project.
